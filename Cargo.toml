@@ -1,0 +1,8 @@
+[package]
+name = "wiremon"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+crossterm = "0.29.0"
+nix = {version="0.32.0", features=["socket", "net", "ioctl"]}
