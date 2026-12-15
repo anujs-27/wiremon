@@ -2,10 +2,9 @@
 
 use nix::libc;
 use nix::sys::socket::{AddressFamily, LinkAddr, SockFlag, SockProtocol, SockType, sockopt};
-use std::fs;
 use std::io;
-use std::mem::size_of;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::{fs, mem};
 
 pub fn resolve_default_interface() -> io::Result<String> {
     let contents = fs::read_to_string("/proc/net/route")?;
@@ -26,14 +25,41 @@ pub fn resolve_default_interface() -> io::Result<String> {
     ))
 }
 
-// TODO: promisc mode
 pub struct RawSocket {
     fd: OwnedFd,
     if_index: i32,
+    promisc: bool,
+}
+
+fn set_promisc(fd: RawFd, if_index: i32, enable: bool) -> nix::Result<()> {
+    let mreq = libc::packet_mreq {
+        mr_ifindex: if_index as libc::c_int,
+        mr_type: libc::PACKET_MR_PROMISC as libc::c_ushort,
+        mr_alen: 0,
+        mr_address: [0; 8],
+    };
+
+    let optname = if enable {
+        libc::PACKET_ADD_MEMBERSHIP
+    } else {
+        libc::PACKET_DROP_MEMBERSHIP
+    };
+
+    let ret = unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_PACKET,
+            optname,
+            &mreq as *const _ as *const libc::c_void,
+            mem::size_of::<libc::packet_mreq>() as libc::socklen_t,
+        )
+    };
+
+    nix::errno::Errno::result(ret).map(|_| ())
 }
 
 impl RawSocket {
-    pub fn new(iface: &str) -> nix::Result<Self> {
+    pub fn new(iface: &str, promisc: bool) -> nix::Result<Self> {
         let fd = nix::sys::socket::socket(
             AddressFamily::Packet,
             SockType::Raw,
@@ -62,7 +88,16 @@ impl RawSocket {
         };
         nix::errno::Errno::result(result)?;
         let _x = nix::sys::socket::setsockopt(&fd, sockopt::RcvBuf, &(8 * 1024 * 1024));
-        Ok(Self { fd, if_index })
+
+        if promisc {
+            set_promisc(fd.as_raw_fd(), if_index, true)?;
+        }
+
+        Ok(Self {
+            fd,
+            if_index,
+            promisc,
+        })
     }
 
     pub fn recv_frame(&self, buf: &mut [u8]) -> nix::Result<(usize, bool)> {
@@ -74,5 +109,13 @@ impl RawSocket {
             .unwrap_or(false);
 
         Ok((frame_size, is_outgoing))
+    }
+}
+
+impl Drop for RawSocket {
+    fn drop(&mut self) {
+        if self.promisc {
+            let _ = set_promisc(self.fd.as_raw_fd(), self.if_index, false);
+        }
     }
 }
