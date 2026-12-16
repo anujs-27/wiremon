@@ -312,3 +312,13 @@ impl FlowTracker {
         }
     }
 }
+
+impl TcpState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TcpState::SynSent => "SYN_SENT",
+            TcpState::Established => "ESTAB",
+            TcpState::Closed => "CLOSED",
+        }
+    }
+}
