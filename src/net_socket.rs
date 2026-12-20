@@ -2,6 +2,7 @@
 
 use nix::libc;
 use nix::sys::socket::{AddressFamily, LinkAddr, SockFlag, SockProtocol, SockType, sockopt};
+use nix::sys::time::{TimeVal, TimeValLike};
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::{fs, mem};
@@ -66,6 +67,10 @@ impl RawSocket {
             SockFlag::empty(),
             Some(SockProtocol::EthAll),
         )?;
+
+        let timeout = TimeVal::milliseconds(100);
+        let _ = nix::sys::socket::setsockopt(&fd, sockopt::ReceiveTimeout, &timeout)
+            .map_err(|e| std::io::Error::from_raw_os_error(e as i32));
 
         let if_index = nix::net::if_::if_nametoindex(iface)? as i32;
 

@@ -5,6 +5,7 @@ mod packet_view;
 mod parser;
 mod terminal_ui;
 
+use nix::errno::Errno::{EAGAIN, EINTR, ENETDOWN};
 use std::{
     env,
     sync::{
@@ -13,8 +14,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-
-use nix::errno::Errno::ENETDOWN;
 
 use crate::{
     flow_tracker::{DashboardSnapshot, FlowTracker},
@@ -124,12 +123,16 @@ fn main() {
                         tracker.ingest(&pkt);
                     }
                 }
-                Err(err) => {
-                    if err == ENETDOWN {
-                        running_capture.store(false, Ordering::SeqCst);
-                        break;
-                    }
+                Err(EAGAIN) => {
+                    // Timeout woke us up; fall through to publish any trailing packets
+                    // and re-check `running_capture` at the top of the loop.
                 }
+                Err(EINTR) => continue,
+                Err(ENETDOWN) => {
+                    running_capture.store(false, Ordering::SeqCst);
+                    break;
+                }
+                Err(_) => break,
             }
 
             if last_publish.elapsed() >= Duration::from_millis(100) {
@@ -196,4 +199,6 @@ fn main() {
 
         std::thread::sleep(Duration::from_millis(90));
     }
+    drop(_term);
+    let _ = _capture_thread.join();
 }
